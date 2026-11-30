@@ -85,14 +85,17 @@ models:
       provider: remote
       note: "Qwen3-ASR-1.7B served bf16 by the company API; skipped when unreachable (e.g. Kaggle)."
       url: http://192.168.0.47:3979/transcribe_qwen3_asr
-      file_field: file                # TODO confirm the API contract
+      # Contract checked against the server's /openapi.json (2026-11-30): multipart
+      # `file` only, response {"transcript": ..., "transcript_time": ...}. The endpoint
+      # has no context/hotword field, so `on` cannot differ from `off`: hotwords off.
+      file_field: file
       context_field: context
-      response_field: text
+      response_field: transcript
       timeout_s: 60
       ping_attempts: 2
-      hotword_enabled: true
+      hotword_enabled: false
       hotword_case: as_is
-      hotword_prompt: "{words}"
+      hotword_prompt: "{words}"   # used only if the API gains a context field
 
   - name: zipformer-30m
     config:

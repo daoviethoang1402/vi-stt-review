@@ -69,7 +69,7 @@ Harness không import gì trong `data/`. Tooling dữ liệu chỉ mượn `scor
    - `VramSampler.start()` lấy mốc;
    - `adapter.load()`, rồi warm-up;
    - `off`, rồi `on`;
-   - `_resource()` trên lượt `on`.
+   - `_resource()` trên lượt `on` (lượt `off` nếu không chạy `on`).
 5. Process cha gom `ModelResult`. Model không đo được thì in lý do và chạy tiếp. Sau đó
    `report.write_all()`, rồi thoát mã 1 nếu không model nào đo được.
 

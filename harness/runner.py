@@ -3,8 +3,9 @@
 Per model (docs/OVERVIEW.md, *Quy trình tính các metric*):
 
 - optional warm-up on the first few samples (not recorded);
-- `off` (no hotwords): one pass, only WER is reported;
-- `on` (hotwords): one pass, WER / Recall / Precision / FA/1k + resource footprint.
+- `off` (no hotwords): one pass, WER / Recall / Precision / FA/1k;
+- `on` (hotwords): one pass, the same metrics + resource footprint (measured on `off`
+  when `on` is not run).
 
 There are no gates: a model that loads is always measured and reported.
 """
@@ -25,7 +26,7 @@ from adapters.base import BOOST_OFF, BOOST_ON, ModelUnavailable, Segment
 
 from . import probe
 
-#: `--hotword` choice → conditions run, in order.
+#: `--hotword_mode` choice → conditions run, in order.
 HOTWORD_CHOICES = {"no": (BOOST_OFF,), "yes": (BOOST_ON,), "both": (BOOST_OFF, BOOST_ON)}
 #: Casing applied to hotwords so they exist in the model's vocabulary.
 HOTWORD_CASES = ("as_is", "upper", "lower")

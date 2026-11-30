@@ -61,7 +61,7 @@ python scripts/download_models.py --list     # danh sách model và commit đã 
 python run.py                                  # mọi model trong registry → report/
 python run.py --model zipformer-30m            # chỉ một (hoặc vài) model
 python run.py --list                           # liệt kê model
-python run.py --hotword no                     # chỉ chạy không hotword (WER)
+python run.py --hotword_mode no                # chỉ chạy không hotword
 python run.py --output report-t4 --warmup false
 ```
 
@@ -69,7 +69,7 @@ python run.py --output report-t4 --warmup false
 |---|---|---|
 | `--model NAME ...` | chỉ chạy các model này; gọi `--model` mà không có tên là lỗi | chạy tất cả |
 | `--list` | liệt kê model rồi thoát | |
-| `--hotword yes\|no\|both` | `no`: chỉ `off` (WER) · `yes`: chỉ `on` · `both`: `off` rồi `on` | `both` |
+| `--hotword_mode yes\|no\|both` | `no`: chỉ `off` · `yes`: chỉ `on` · `both`: `off` rồi `on` | `both` |
 | `--warmup true\|false` | chạy `run.warmup_samples` mẫu đầu một lần trước khi đo | `true` |
 | `--manifest` | dataset đầu vào | `data/manifest.jsonl` |
 | `--hotwords` | danh sách keyword (vừa nạp vào decoder, vừa để chấm) | `data/hotwords.yaml` |
@@ -90,11 +90,12 @@ python data/validate_dataset.py                # invariant của dataset và hot
 
 Mỗi thư mục `--output` là một lần chạy tự chứa:
 
-- `summary.md`: 4 bảng.
-  1. WER khi không gắn hotword (toàn bộ + 3 nhóm).
-  2. WER · Recall · Precision · FA/1k khi gắn hotword, trên toàn bộ dataset.
-  3. Phụ lục bảng 2 theo từng nhóm dữ liệu.
-  4. Resource footprint.
+- `summary.md`: 5 bảng, bốn bảng độ chính xác cùng cột WER · Recall · Precision · FA/1k · TP · FA.
+  1. Hotword `off`, toàn bộ dataset.
+  2. Hotword `off`, theo từng nhóm dữ liệu.
+  3. Hotword `on`, toàn bộ dataset.
+  4. Hotword `on`, theo từng nhóm dữ liệu.
+  5. Resource footprint.
 - `accuracy.csv`, `resource.csv`: số thô và các tỉ lệ.
 - `per_sample/`: output từng mẫu để audit.
 - `fingerprint.json`: thông tin máy và lần chạy.

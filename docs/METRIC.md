@@ -5,9 +5,13 @@
 
 | Nhóm | Metric | Đo khi nào |
 |---|---|---|
-| Độ chính xác | **WER** | `off` **và** `on` |
-| Độ chính xác | **Keyword Recall** · **Keyword Precision** · **FA/1k** | **chỉ `on`** |
-| Tài nguyên | `precision` · p50/p95 latency · throughput · `peak_rss` · `peak_vram` · `model_size` | lượt `on` |
+| Độ chính xác | **WER** · **Keyword Recall** · **Keyword Precision** · **FA/1k** | `off` **và** `on`, cùng công thức |
+| Tài nguyên | `precision` · p50/p95 latency · throughput · `peak_rss` · `peak_vram` · `model_size` | lượt `on` (lượt `off` nếu model không chạy `on`) |
+
+Bảng `off` đo khả năng nhận keyword **tự thân** của model, không có trợ giúp; đây là bảng so công bằng
+duy nhất cho model không nhận hotword (vd. `qwen3-asr-1.7b` qua API). Bảng `on` đo mức hotword kéo
+Recall lên và cái giá FA phải trả. Hai bảng trả lời hai câu hỏi khác nhau: không so dòng `off` của
+model này với dòng `on` của model khác. Model không chạy `on` vẫn có dòng ở bảng `on`, mọi ô `n/a`.
 
 Không gộp điểm. Một model tốt ở metric này và tệ ở metric kia là **thông tin**, không phải lỗi.
 Không có FIR (bằng đúng `1 − Precision`), không có KER, không có ΔRecall.
@@ -83,8 +87,9 @@ Mọi metric là **micro**: cộng tử của mọi mẫu, cộng mẫu của m�
 
 Kèm theo là hai số đếm tuyệt đối: **TP** = Σ\|A∩L\| (keyword nghe đúng) và **FA** = Σ\|A \ L\|
 (keyword bịa). Từ hai số này kiểm lại được cả hai tỷ lệ: Recall = TP / Σ\|L\|, Precision = TP / (TP + FA).
-Σ\|L\| là hằng số của dataset nên chỉ ghi một lần dưới tiêu đề bảng 2, không thành cột; Σ\|A\| = TP + FA
-nên cũng không cần cột riêng. Bảng 2 và bảng 3 nối với nhau bằng phép cộng: TP toàn bộ = TP của nhóm
+Σ\|L\| là hằng số của dataset nên chỉ ghi một lần dưới tiêu đề bảng toàn dataset (bảng 1 và 3), không
+thành cột; Σ\|A\| = TP + FA nên cũng không cần cột riêng. Bảng toàn dataset và bảng theo nhóm của cùng
+điều kiện (1 với 2, 3 với 4) nối với nhau bằng phép cộng: TP toàn bộ = TP của nhóm
 `vi-en-acro` (hai nhóm kia không có nhãn keyword), FA toàn bộ = tổng FA của 3 nhóm. Vì vậy Precision
 toàn bộ có thể thấp hơn Precision của nhóm `vi-en-acro`: FA ở nhóm `vi-en` kéo nó xuống.
 
@@ -164,8 +169,8 @@ không phải model sai.
 
 ## Resource footprint
 
-Latency và throughput tính trên **lượt `on`** (điều kiện triển khai thật); khi chạy `--hotword no`
-thì tính trên lượt `off`, và cột *Measured on* ghi rõ. `peak_rss` và `peak_vram` là đỉnh của **cả
+Latency và throughput tính trên **lượt `on`** (điều kiện triển khai thật); khi chạy `--hotword_mode no`,
+hoặc với model `hotword_enabled: false`, thì tính trên lượt `off`, và cột *Measured on* ghi rõ. `peak_rss` và `peak_vram` là đỉnh của **cả
 process**: mỗi model một process riêng, nên con số gồm lúc nạp model, warm-up và cả hai lượt.
 
 | Cột | Cách đo |

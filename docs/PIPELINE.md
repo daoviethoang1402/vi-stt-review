@@ -35,11 +35,12 @@ của máy chạy, không phải số Jetson: dùng để so giữa các model, 
 | Bước | Làm gì | Báo cáo |
 |---|---|---|
 | warm-up | chạy `run.warmup_samples` mẫu đầu (mặc định 3) một lần, không ghi lại. Tắt bằng `--warmup false` | — |
-| `off` | **1 lượt** toàn dataset, không hotword | **chỉ WER**: toàn bộ + 3 nhóm, bảng riêng |
-| `on` | **1 lượt** toàn dataset, có hotword | WER, Recall, Precision, FA/1k (toàn bộ + phụ lục theo nhóm) và resource footprint |
+| `off` | **1 lượt** toàn dataset, không hotword | WER, Recall, Precision, FA/1k (bảng toàn bộ + bảng theo nhóm) |
+| `on` | **1 lượt** toàn dataset, có hotword | cùng các metric, cùng hai bảng, và resource footprint |
 
-`--hotword no` chỉ chạy `off`, `--hotword yes` chỉ chạy `on`, `--hotword both` (mặc định) chạy cả
-hai theo thứ tự trên. Model có `hotword_enabled: false` thì không chạy `on`, và report ghi chú.
+`--hotword_mode no` chỉ chạy `off`, `--hotword_mode yes` chỉ chạy `on`, `--hotword_mode both` (mặc định) chạy cả
+hai theo thứ tự trên. Model có `hotword_enabled: false` thì không chạy `on`: dòng của nó ở hai bảng `on`
+ghi `n/a`, resource đo ở `off`, và report ghi chú.
 
 **Cả hai lượt dùng cùng một decoder**, chỉ khác hotword. Với CTC (chunkformer, parakeet), `off` cũng
 chạy beam search pyctcdecode, chỉ là không có hotword. Nếu `off` dùng greedy và `on` dùng beam thì
@@ -123,7 +124,10 @@ python run.py --model qwen3-asr-1.7b --output report-qwen
 ```
 
 Hợp đồng request (tên trường audio, trường context, khoá JSON chứa transcript) khai trong `config` của
-model: `file_field`, `context_field`, `response_field`.
+model: `file_field`, `context_field`, `response_field`. Đã đối chiếu với `/openapi.json` của server
+(30/11/2026): endpoint chỉ nhận multipart `file` và trả về `{"transcript": ..., "transcript_time": ...}`.
+Endpoint **không có trường context/hotword**, nên model này đặt `hotword_enabled: false` và chỉ chạy `off`
+(có đủ 4 metric ở hai bảng `off`, ô `n/a` ở hai bảng `on`, resource đo ở `off`).
 
 ## Interface adapter & Registry
 
@@ -175,11 +179,11 @@ tự chứa**:
 
 | File | Nội dung |
 |---|---|
-| `summary.md` | 4 bảng: WER `off` · độ chính xác `on` toàn bộ · phụ lục `on` theo nhóm · resource. Kèm bảng model không đo được và ghi chú |
-| `accuracy.csv` | 1 dòng / *(model, điều kiện, nhóm)* với nhóm ∈ {`all`, `vi`, `vi-en`, `vi-en-acro`}: số thô `n e a l tp fa` và các tỉ lệ. Ở `off` chỉ có `wer` |
+| `summary.md` | 5 bảng: độ chính xác `off` toàn bộ · `off` theo nhóm · `on` toàn bộ · `on` theo nhóm · resource. Kèm bảng model không đo được và ghi chú |
+| `accuracy.csv` | 1 dòng / *(model, điều kiện, nhóm)* với nhóm ∈ {`all`, `vi`, `vi-en`, `vi-en-acro`}: số thô `n e a l tp fa` và các tỉ lệ, ở cả `off` và `on` |
 | `resource.csv` | 1 dòng / model: trạng thái và mọi cột tài nguyên, kèm `vram_method` |
 | `per_sample/<model>.jsonl` | từng mẫu × điều kiện: `text_raw`, output đã chuẩn hoá, `heard` (A), `label` (L), số thô, latency |
-| `fingerprint.json` | máy (GPU, CPU, RAM, OS), Python, git sha, `--hotword`, warm-up, sha256 của manifest và hotwords |
+| `fingerprint.json` | máy (GPU, CPU, RAM, OS), Python, git sha, `--hotword_mode`, warm-up, sha256 của manifest và hotwords |
 
 ## Dữ liệu dùng chung
 
@@ -239,4 +243,4 @@ token keyword đọc trong `ref`.
 | Runtime tự rơi về CPU mà không báo | adapter tự kiểm (CTranslate2, torch); `cuda_env.py` đặt `LD_LIBRARY_PATH` trước khi nạp CUDA; model `cuda` có `peak_vram` < 50 MB được report ghi chú *likely fell back to CPU*. Với sherpa-onnx còn cần CUDA runtime ≥ 12.9 (xem README, mục *Cài đặt*) |
 | API công ty không truy cập được | adapter ping trước, model bị bỏ qua với trạng thái `unavailable` |
 | Số của T4 bị đọc thành số Jetson | `fingerprint.json` ghi GPU; chỉ so giữa các model |
-| Recall với 33 keyword | một keyword = 3 điểm %; luôn đọc kèm số tuyệt đối TP / FA và Σ\|L\| ghi dưới bảng 2 |
+| Recall với 33 keyword | một keyword = 3 điểm %; luôn đọc kèm số tuyệt đối TP / FA và Σ\|L\| ghi dưới bảng 1 và 3 |
