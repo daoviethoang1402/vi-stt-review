@@ -1,6 +1,8 @@
 # Repositiory-specific
 models/
 data/
+# Personal artifacts, do not commit
+nocommit/ 
 
 # Byte-compiled / optimized / DLL files
 __pycache__/
