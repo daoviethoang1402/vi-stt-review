@@ -22,7 +22,8 @@ không truy cập được.
 | [docs/METRIC.md](docs/METRIC.md) | **Ground truth** về cách chấm: WER, Recall, Precision, FA/1k, resource footprint |
 | [docs/PIPELINE.md](docs/PIPELINE.md) | Quy trình, danh sách model, interface adapter, `registry.yaml`, artifact, dữ liệu |
 | [docs/CODEBASE.md](docs/CODEBASE.md) | Kiến trúc code và phụ thuộc giữa các module |
-| [data/README.md](data/README.md) | Bộ dữ liệu: nguồn, cột manifest, trạng thái kiểm định, cách tạo lại |
+| [datasets/data/README.md](datasets/data/README.md) | Bộ 90 mẫu (FLEURS + ViMedCSS): nguồn, trạng thái kiểm định, cách tạo lại |
+| [datasets/datatest/README.md](datasets/datatest/README.md) | Bộ ghi âm mic do công ty cấp riêng, chỉ đo WER |
 
 ## Cài đặt
 
@@ -58,21 +59,27 @@ python scripts/download_models.py --list     # danh sách model và commit đã 
 ## Chạy
 
 ```bash
-python run.py                                  # mọi model trong registry → report/
-python run.py --model zipformer-30m            # chỉ một (hoặc vài) model
-python run.py --list                           # liệt kê model
-python run.py --hotword_mode no                # chỉ chạy không hotword
-python run.py --output report-t4 --warmup false
+M=--manifest datasets/data/manifest.jsonl
+python run.py $M                               # mọi model trong registry → report/
+python run.py $M --model zipformer-30m         # chỉ một (hoặc vài) model
+python run.py --list                           # liệt kê model (không cần manifest)
+python run.py $M --hotword_mode no             # chỉ chạy không hotword
+python run.py $M --output report-t4 --warmup false
+python run.py --manifest datasets/datatest/manifest.jsonl --hotword_mode no   # bộ ghi âm mic, chỉ WER
 ```
+
+`--manifest` là **bắt buộc** (trừ khi dùng `--list`), nên muốn nạp dataset nào cũng được, miễn đúng
+format ở mục [Dữ liệu đầu vào](#dữ-liệu-đầu-vào).
 
 | Cờ | Ý nghĩa | Mặc định |
 |---|---|---|
 | `--model NAME ...` | chỉ chạy các model này; gọi `--model` mà không có tên là lỗi | chạy tất cả |
+| `--manifest` | **bắt buộc**: dataset đầu vào | |
 | `--list` | liệt kê model rồi thoát | |
+| `--check_data` | kiểm `--manifest` và `--hotwords` rồi thoát, không chạy model | |
 | `--hotword_mode yes\|no\|both` | `no`: chỉ `off` · `yes`: chỉ `on` · `both`: `off` rồi `on` | `both` |
 | `--warmup true\|false` | chạy `run.warmup_samples` mẫu đầu một lần trước khi đo | `true` |
-| `--manifest` | dataset đầu vào | `data/manifest.jsonl` |
-| `--hotwords` | danh sách keyword (vừa nạp vào decoder, vừa để chấm) | `data/hotwords.yaml` |
+| `--hotwords` | danh sách keyword (vừa nạp vào decoder, vừa để chấm) | `hotwords.yaml` cùng thư mục với manifest |
 | `--output` | thư mục report | `report/` |
 | `--registry` · `--threads` | registry khác · ghi đè `run.num_threads` | |
 
@@ -83,8 +90,47 @@ Kiểm tra:
 
 ```bash
 python -m unittest discover -s tests -t .      # hàm chấm, harness, registry, CLI
-python data/validate_dataset.py                # invariant của dataset và hotwords.yaml
+python run.py $M --check_data                  # chỉ kiểm dataset + hotwords (mỗi lần chạy đều tự kiểm trước)
 ```
+
+## Dữ liệu đầu vào
+
+Một dataset là một thư mục chứa `manifest.jsonl`, `hotwords.yaml` và các file audio. Mỗi lần chạy,
+harness kiểm cả hai file **trước khi nạp model nào** ([harness/dataset.py](harness/dataset.py)); lỗi
+thì dừng, đặc điểm riêng của từng bộ (số mẫu mỗi nhóm, mẫu có `ref` rỗng…) chỉ in thành ghi chú.
+
+### `manifest.jsonl`
+
+Mỗi dòng là một mẫu (một object JSON). **Năm cột bắt buộc đứng đầu, đúng thứ tự dưới đây**; sau đó
+là các cột tuỳ chọn, harness không đọc và không kiểm. Cột ngoài danh sách là lỗi.
+
+| Cột | Bắt buộc | Kiểu | Nội dung |
+|---|---|---|---|
+| `id` | ✅ | chuỗi | Mã mẫu, duy nhất trong manifest. |
+| `data_class` | ✅ | chuỗi | Nhóm của mẫu; report có một dòng cho mỗi nhóm. Tuỳ ý, trừ rỗng và `all`. |
+| `audio` | ✅ | chuỗi | WAV 16 kHz mono PCM 16-bit; đường dẫn tương đối với thư mục chứa manifest (hoặc tuyệt đối). |
+| `ref` | ✅ | chuỗi | Nhãn **đã chuẩn hoá**: NFC, chữ thường, bỏ dấu câu, một dấu cách giữa các từ; giữ dấu thanh. Rỗng nếu không ai nói. Mẫu số của WER. |
+| `spoken_form` | ✅ | danh sách chuỗi | Canonical của các keyword trong `ref`, **theo thứ tự xuất hiện, giữ lần lặp**, vd. `["NADH", "NADH"]`. Phải bằng đúng dãy token keyword đọc trong `ref`. Rỗng nếu không có. Nguồn của `L`. |
+| `annotation_status` | | chuỗi | Trạng thái gán nhãn, vd. `reviewed` / `pending`. |
+| `keywords` | | danh sách chuỗi | Thuật ngữ đáng chú ý của mẫu; chưa dùng khi chấm. |
+| `tags` | | danh sách chuỗi | Nhãn tự do (nguồn, chủ đề). |
+| `source` | | object | Provenance: dataset, revision, file gốc… |
+| `audio_info` | | object | `duration_seconds`, `sample_rate_hz`, `channels`, `subtype`, `size_bytes`, `sha256`. |
+
+```json
+{"id": "vi-en-acro_010", "data_class": "vi-en-acro", "audio": "audio/vi-en-acro_010.wav", "ref": "nadh rồi nadh", "spoken_form": ["NADH", "NADH"]}
+```
+
+### `hotwords.yaml`
+
+```yaml
+entries:
+  - {canonical: NADH, distractor: false}   # được nói trong dataset
+  - {canonical: WHO, distractor: true}     # có trong danh sách nhưng không ai nói
+```
+
+Mỗi `canonical` vừa là hotword nạp vào decoder (lượt `on`), vừa là dạng duy nhất được chấm. Nó phải
+chuẩn hoá ra đúng một token và không trùng nhau. `entries: []` là hợp lệ: bộ chỉ đo WER.
 
 ## Kết quả
 
@@ -111,7 +157,7 @@ harness/          điều phối: nạp → warm-up → off → on → resource 
 adapters/         1 file / runtime — nơi duy nhất biết về backend
 scoring.py        hàm chấm
 scripts/          tải model
-data/             dataset, hotwords.yaml, tooling validate/prepare
+datasets/         mỗi dataset một thư mục (manifest + hotwords.yaml + audio), không đưa lên git
 tests/            test + adapter đối chứng (oracle, dummy, boostable)
 docs/             METRIC · PIPELINE · CODEBASE
 ```

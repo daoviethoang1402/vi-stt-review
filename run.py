@@ -1,9 +1,10 @@
 """Single entry point of the survey.
 
-    python run.py                    # run every model of registry.yaml
-    python run.py --model a b        # run only these models
-    python run.py --list             # list the models
-    python run.py --help             # every flag
+    python run.py --manifest M                # run every model of registry.yaml on dataset M
+    python run.py --manifest M --model a b    # run only these models
+    python run.py --manifest M --check_data   # only check the dataset
+    python run.py --list                      # list the models
+    python run.py --help                      # every flag
 
 Model parameters live in `registry.yaml`, never on the command line.
 """

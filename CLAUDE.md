@@ -13,24 +13,24 @@ Target machine: **Kaggle T4**. `qwen3-asr-1.7b` is served by a company API on a 
 ## Commands
 
 ```bash
-python -m unittest discover -s tests -t .              # full suite (no GPU, no models needed)
+python -m unittest discover -s tests -t .              # full suite (no GPU, no models, no dataset needed)
 python -m unittest tests.test_scoring.KeywordTest      # one class
 python -m unittest tests.test_harness.ControlTest.test_oracle_is_perfect
-python data/validate_dataset.py                        # dataset + hotwords.yaml invariants, keyword/ordinary-word collisions
+python run.py --manifest datasets/data/manifest.jsonl --check_data   # dataset + hotwords check only (every run does it first)
 python scripts/download_models.py [--model NAME ...]   # fetch models (pinned HF commits) into the paths registry.yaml uses
 python run.py --list
-python run.py --model zipformer-30m --output /tmp/x    # quick real smoke test (~1 min)
-python run.py [--hotword_mode yes|no|both] [--warmup true|false] [--manifest ...] [--hotwords ...] [--output DIR]
+python run.py --manifest datasets/data/manifest.jsonl --model zipformer-30m --output /tmp/x    # quick real smoke test (~1 min)
+python run.py --manifest M [--hotword_mode yes|no|both] [--warmup true|false] [--hotwords H] [--output DIR]
 ```
 
 `run.py` and `harness.cli` call `cuda_env.ensure_process_env` to set `LD_LIBRARY_PATH` and re-exec before any CUDA library loads. Skipping it makes sherpa-onnx and CTranslate2 fall back to CPU silently. Model parameters are never CLI flags; they live in each model's `config` in `registry.yaml`.
 
 ## Architecture
 
-Layers, calls only go downward: `run.py` → `harness/` (process, knows no backend) → `adapters/` (one file per runtime) → leaves (`scoring.py`, which imports nothing from the project, and `cuda_env.py`). `data/` holds the dataset plus standalone tooling (`prepare_dataset.py`, `validate_dataset.py`); the harness never imports it. `data/acronym_review.csv` is an archive of the human listening pass (readings, pron class); no code reads it.
+Layers, calls only go downward: `run.py` → `harness/` (process, knows no backend) → `adapters/` (one file per runtime) → leaves (`scoring.py`, which imports nothing from the project, and `cuda_env.py`). `--manifest` is required (except `--list`); `--hotwords` defaults to the `hotwords.yaml` next to the manifest. `datasets/data/` holds the 90-sample dataset plus standalone tooling (`prepare_dataset.py`); the harness never imports it. The manifest schema is documented in the top-level README (single source). `datasets/datatest/` is a second, WER-only dataset provided privately by the company (mic recordings; `build_manifest.py` builds its manifest; `hotwords.yaml` has `entries: []`). `datasets/data/acronym_review.csv` is an archive of the human listening pass (readings, pron class); no code reads it.
 
 How a run works:
-- `harness/cli.py` validates the registry, then spawns one subprocess per model: `python -m harness.cli --single NAME --out PICKLE` plus the same flags. VmHWM only grows, and VRAM must not be shared between models.
+- `harness/cli.py` runs `harness/dataset.py` on `--manifest` + `--hotwords` (any dataset in the format; errors stop the run, dataset-specific properties are only notes), validates the registry, then spawns one subprocess per model: `python -m harness.cli --single NAME --out PICKLE` plus the same flags. VmHWM only grows, and VRAM must not be shared between models.
 - The child runs `runner.run_model` in order: `VramSampler.start` → `adapter.load` → warm-up (first `run.warmup_samples`, not recorded) → `off` pass → `on` pass. Resources come from the `on` pass (from `off` when `on` is not run).
 - Load failures become `ModelResult.status`: `unavailable` (raised as `ModelUnavailable`), `load_failed` or `run_failed`. The parent continues with the next model and exits 1 only if no model was measured.
 - There are **no gates**: they were removed on purpose.
@@ -50,11 +50,11 @@ The control adapters `oracle`, `dummy` and `boostable` live in `tests/controls.p
 - **`off` and `on` report the same four metrics with the same columns** (whole dataset + per group each). A model that did not run `on` (`hotword_enabled: false`) keeps its rows in the `on` tables with every cell `n/a`. Resources are measured on `on` (on `off` when `on` is not run; the `Measured on` column says which): precision, p50/p95 per-utterance latency, throughput = Σaudio/Σtime, peak_rss = VmHWM, per-process peak_vram, model_size.
 - **Hotwords fed to decoders are canonical for every model.** `hotword_case` adapts casing to each vocab: zipformer and parakeet upper, chunkformer lower. sherpa-onnx silently ignores hotwords whose casing is absent from its BPE vocab.
 - **Same decoder in `off` and `on`.** The CTC adapters use pyctcdecode beam search in both conditions, so the difference is the hotwords alone.
-- **No canonical may equal an ordinary word in any label.** `AI` was removed for this reason. `validate_dataset.py` enforces it through one rule: `spoken_form` must equal the sequence of keyword tokens in `ref`.
+- **No canonical may equal an ordinary word in any label.** `AI` was removed for this reason. `harness/dataset.py` enforces it through one rule: `spoken_form` must equal the sequence of keyword tokens in `ref`.
 
 ## Manifest schema
 
-Required fields first, in this order: `id`, `data_class`, `audio`, `ref`, `spoken_form`, `annotation_status`. Optional fields after, never read by the harness: `keywords` (ViMedCSS `cs_terms_list`, incomplete; a possible future label source for English terms), `tags`, `source`, `audio_info`. Unknown fields are rejected by the validator.
+Required fields first, in this order: `id`, `data_class`, `audio`, `ref`, `spoken_form`. Optional fields after, never read or checked by the harness: `annotation_status`, `keywords` (ViMedCSS `cs_terms_list`, incomplete; a possible future label source for English terms), `tags`, `source`, `audio_info`. Unknown fields are rejected by the dataset check. `ref` may be empty (nothing said). `data_class` is free text (not `all`).
 
 ## Gotchas
 

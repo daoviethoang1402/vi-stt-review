@@ -9,18 +9,18 @@ Docstring và thông báo của code viết bằng tiếng Anh; tài liệu tron
 ```
   ENTRY      run.py                         scripts/download_models.py (độc lập)
                 │
-  ĐIỀU PHỐI  harness/  cli · registry · runner · report · probe     biết *quy trình*, không biết backend
+  ĐIỀU PHỐI  harness/  cli · dataset · registry · runner · report · probe    biết *quy trình*, không biết backend
                 │
   ADAPTER    adapters/  base · sherpa · chunkformer · parakeet_ctc · faster_whisper · qwen3_asr · qwen3_asr_api
                 │
   LÁ         scoring.py · cuda_env.py
 
-  DỮ LIỆU    data/  manifest + audio + hotwords.yaml (+ acronym_review.csv: hồ sơ)
-                    prepare_dataset.py · validate_dataset.py   (tooling, ngoài đường đo)
+  DỮ LIỆU    datasets/data/  manifest + audio + hotwords.yaml (+ acronym_review.csv: hồ sơ)
+                    prepare_dataset.py   (tooling, ngoài đường đo)
 ```
 
 Mũi tên chỉ **hướng gọi**, không có cạnh đi ngược lên. `scoring.py` không import gì trong dự án.
-Harness không import gì trong `data/`. Tooling dữ liệu chỉ mượn `scoring.normalize` để dùng chung
+Harness không import gì trong `datasets/data/`. Tooling dữ liệu chỉ mượn `scoring.normalize` để dùng chung
 định nghĩa token.
 
 ## Vai trò từng file
@@ -29,6 +29,7 @@ Harness không import gì trong `data/`. Tooling dữ liệu chỉ mượn `scor
 |---|---|
 | `run.py` | entry: đặt `LD_LIBRARY_PATH` rồi exec lại chính mình, sau đó giao cho `harness.cli` |
 | `harness/cli.py` | parse cờ · nạp registry · **spawn mỗi model một process** (`--single`, ẩn) · gom kết quả · ghi report · mã thoát |
+| `harness/dataset.py` | **kiểm dataset trước khi nạp model** (mọi dataset đúng format): schema, audio 16 kHz mono PCM_16 đọc được, `ref` đã chuẩn hoá, luật `spoken_form` = dãy token keyword trong `ref`, `hotwords.yaml`. Lỗi thì dừng; đặc điểm riêng của từng bộ chỉ là ghi chú |
 | `harness/registry.py` | đọc + **validate** `registry.yaml`, dựng `ModelSpec[]` |
 | `harness/runner.py` | nạp manifest và danh sách keyword · `ModelSpec` / `RunContext` / `ModelResult` · warm-up → `off` → `on` cho một model · đo resource · trạng thái `ok` / `unavailable` / `load_failed` / `run_failed` |
 | `harness/report.py` | `summary.md`, `accuracy.csv`, `resource.csv`, `per_sample/`, `fingerprint.json` |
@@ -40,10 +41,9 @@ Harness không import gì trong `data/`. Tooling dữ liệu chỉ mượn `scor
 | `scoring.py` | `normalize` · `keyword_vocab` · `score_record` (A, L, E) · `Aggregate` (micro) · `by_group` |
 | `cuda_env.py` | tìm thư viện CUDA của env rồi `execv` lại tiến trình |
 | `scripts/download_models.py` | tải model (pin commit Hugging Face) vào đúng đường dẫn của registry; convert PhoWhisper sang CTranslate2 float32 |
-| `data/prepare_dataset.py` | tạo lại dataset và `hotwords.yaml` từ nguồn đã pin revision |
-| `data/validate_dataset.py` | kiểm schema manifest (bắt buộc đứng đầu), audio, `ref`, luật `spoken_form` = dãy token keyword trong `ref`, `hotwords.yaml` |
+| `datasets/data/prepare_dataset.py` | tạo lại dataset và `hotwords.yaml` từ nguồn đã pin revision |
 | `tests/controls.py` | adapter đối chứng `oracle` / `dummy` / `boostable`, chỉ đăng ký khi chạy test |
-| `tests/test_*.py` | hàm chấm · harness + CLI trên adapter đối chứng · registry · tooling dữ liệu |
+| `tests/test_*.py` | hàm chấm · harness + CLI trên adapter đối chứng · registry · kiểm dataset (dữ liệu giả) |
 
 ## Ranh giới bất biến
 
