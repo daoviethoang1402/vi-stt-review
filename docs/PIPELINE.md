@@ -51,7 +51,7 @@ chênh lệch giữa hai lượt trộn lẫn hiệu ứng của beam search v�
 ```
    run.py  →  đọc registry.yaml, kiểm cấu hình, mỗi model một process
                               │
-   data/   manifest + audio + hotwords.yaml   ← dùng chung cho mọi model
+   datasets/data/   manifest + audio + hotwords.yaml   ← dùng chung cho mọi model
                               │
    HARNESS   nạp → warm-up → off → on → đo tài nguyên → report
                               │  chỉ gọi qua interface adapter (mục dưới)
@@ -120,7 +120,7 @@ có trạng thái `unavailable` và bị bỏ qua. Đây là tình huống bình
 riêng model này trên máy có mạng công ty:
 
 ```bash
-python run.py --model qwen3-asr-1.7b --output report-qwen
+python run.py --manifest datasets/data/manifest.jsonl --model qwen3-asr-1.7b --output report-qwen
 ```
 
 Hợp đồng request (tên trường audio, trường context, khoá JSON chứa transcript) khai trong `config` của
@@ -174,7 +174,7 @@ sau làm dừng ngay:
 
 ## Artifact
 
-`python run.py --output <dir>` ghi vào `<dir>` (mặc định `report/`). Mỗi thư mục là **một lần chạy
+`python run.py --manifest M --output <dir>` ghi vào `<dir>` (mặc định `report/`). Mỗi thư mục là **một lần chạy
 tự chứa**:
 
 | File | Nội dung |
@@ -187,40 +187,41 @@ tự chứa**:
 
 ## Dữ liệu dùng chung
 
-Chi tiết nguồn và cách tạo lại: [data/README.md](../data/README.md).
+Chi tiết nguồn và cách tạo lại: [datasets/data/README.md](../datasets/data/README.md).
 
-### `data/manifest.jsonl` — 1 dòng / mẫu
+### `datasets/data/manifest.jsonl` — 1 dòng / mẫu
 
-| Trường | Nội dung |
-|---|---|
-| `id` | theo `data_class`, vd. `vi_003` · `vi-en_007` · `vi-en-acro_010` |
-| `data_class` | `vi` · `vi-en` · `vi-en-acro` (30 mẫu mỗi nhóm) |
-| `audio` | wav 16 kHz mono, đường dẫn tương đối với thư mục chứa manifest |
-| `ref` | nhãn đã chuẩn hoá: chữ thường, bỏ dấu câu, giữ dấu thanh; acronym ghi dạng chuẩn tắc (`nmn`) |
-| `spoken_form` | canonical các acronym trong `ref`, theo thứ tự xuất hiện, giữ lần lặp: `["NADH", "NADH"]` |
-| `annotation_status` | `reviewed` / `pending` |
-
-Sáu trường trên là **bắt buộc và đứng đầu** theo đúng thứ tự đó. Sau chúng là các trường **tuỳ
-chọn**, harness không đọc: `keywords` (thuật ngữ code-switch của ViMedCSS, chưa đầy đủ, chưa dùng khi
-chấm), `tags`, `source` (provenance), `audio_info`. Chi tiết: [data/README.md](../data/README.md).
+Các cột của manifest (dùng chung cho mọi dataset): [README.md, mục *Dữ liệu đầu vào*](../README.md#dữ-liệu-đầu-vào).
+Riêng bộ này: `id` theo `data_class` (`vi_003` · `vi-en_007` · `vi-en-acro_010`), ba nhóm `vi` ·
+`vi-en` · `vi-en-acro` 30 mẫu mỗi nhóm, acronym trong `ref` ghi dạng chuẩn tắc (`nmn`).
 
 **Acronym bị cắt khỏi audio thì không khai báo.** ViMedCSS cắt segment theo `end_time` nguyên giây
 nên đuôi audio thiếu tới khoảng 1 s. Hai mẫu `vi-en-acro_016`, `vi-en-acro_023` vì thế không có lượt
 acronym nào nghe được, không đóng góp vào `L`, nhưng vẫn thuộc nhóm `vi-en-acro`.
 
-Cả 34 lượt acronym đã được nghe lại trên audio. Cách đọc nghe được lưu ở `data/acronym_review.csv`
-**làm hồ sơ**; không code nào đọc. `validate_dataset.py` chặn mọi `spoken_form` không bằng đúng dãy
+Cả 34 lượt acronym đã được nghe lại trên audio. Cách đọc nghe được lưu ở `datasets/data/acronym_review.csv`
+**làm hồ sơ**; không code nào đọc. Bước kiểm dataset chặn mọi `spoken_form` không bằng đúng dãy
 token keyword đọc trong `ref`.
 
-### `data/hotwords.yaml`
+### `datasets/data/hotwords.yaml`
 
 `canonical` · `distractor`. **44 mục: 31 acronym thực sự được nói và 13 distractor**
 (có trong vocab, không được nói ở mẫu nào; một distractor bị in ra là một lần bịa).
 
 - Vocab chỉ chứa acronym. Mỗi canonical phải chuẩn hoá ra đúng một token và không được trùng từ thường
-  trong nhãn (`validate_dataset.py` kiểm qua luật dãy acronym).
-- `validate_dataset.py` kiểm thêm: canonical 2–6 ký tự A-Z/0-9, không trùng, cờ `distractor` khớp
-  với `spoken_form` của dataset.
+  trong nhãn (bước kiểm dataset kiểm qua luật dãy acronym).
+- Bước kiểm dataset chặn thêm: canonical rỗng, không ra đúng một token, hoặc trùng nhau. Canonical
+  khác dạng 2–6 ký tự A-Z/0-9 và cờ `distractor` lệch với `spoken_form` chỉ là ghi chú.
+
+### Bước kiểm dataset (`harness/dataset.py`)
+
+Mỗi lần chạy, harness kiểm `--manifest` và `--hotwords` **trước khi nạp model nào**; chỉ kiểm mà
+không chạy: `python run.py --manifest M --check_data`. Áp dụng cho **mọi dataset đúng format**, không riêng bộ 90
+mẫu: chỉ những gì làm crash giữa chừng hoặc làm sai số mới là **lỗi** (dừng chạy): schema, `id` trùng,
+audio thiếu / không đọc được / không phải 16 kHz mono PCM_16, `ref` chưa chuẩn hoá, `spoken_form`
+lệch `ref`, `data_class` rỗng hoặc bằng `all`. Đặc điểm riêng của một bộ chỉ là **ghi chú**: số mẫu
+mỗi nhóm, số mẫu `ref` rỗng (mọi từ model in ra ở đó đều là lỗi chèn), không có nhãn keyword nào
+(chỉ WER và FA có nghĩa), cờ `distractor`. `ref` rỗng là hợp lệ.
 
 ## Kiểm soát công bằng
 
@@ -231,7 +232,7 @@ token keyword đọc trong `ref`.
 | Chấm điểm | cùng `hotwords.yaml`, cùng một hàm, không hậu xử lý output |
 | Decoder | `off` và `on` dùng cùng decoder, chỉ khác hotword |
 | Đo đạc | mỗi model một process; cùng máy, cùng `num_threads`; warm-up không tính |
-| Revision | model pin commit trong `scripts/download_models.py`; dataset pin revision trong `data/prepare_dataset.py` |
+| Revision | model pin commit trong `scripts/download_models.py`; dataset pin revision trong `datasets/data/prepare_dataset.py` |
 
 ## Rủi ro
 
@@ -239,7 +240,7 @@ token keyword đọc trong `ref`.
 |---|---|
 | Adapter nhận hotword nhưng thực chất bỏ qua | registry chặn cấu hình sai đã biết; so `off`/`on` trên `per_sample/`; test `boostable` |
 | Hotword sai hoa thường so với vocab ⇒ sherpa bỏ qua im lặng | `hotword_case` khai theo vocab của từng model |
-| Keyword trùng từ thường ⇒ FA oan | `validate_dataset.py` chặn trên nhãn; soi `per_sample/` khi FA cao |
+| Keyword trùng từ thường ⇒ FA oan | bước kiểm dataset chặn trên nhãn; soi `per_sample/` khi FA cao |
 | Runtime tự rơi về CPU mà không báo | adapter tự kiểm (CTranslate2, torch); `cuda_env.py` đặt `LD_LIBRARY_PATH` trước khi nạp CUDA; model `cuda` có `peak_vram` < 50 MB được report ghi chú *likely fell back to CPU*. Với sherpa-onnx còn cần CUDA runtime ≥ 12.9 (xem README, mục *Cài đặt*) |
 | API công ty không truy cập được | adapter ping trước, model bị bỏ qua với trạng thái `unavailable` |
 | Số của T4 bị đọc thành số Jetson | `fingerprint.json` ghi GPU; chỉ so giữa các model |

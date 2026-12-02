@@ -24,14 +24,14 @@ Không có FIR (bằng đúng `1 − Precision`), không có KER, không có ΔR
 | **output** (hypothesis) | câu chữ model in ra cho cùng audio, trường `text_raw` |
 | **chuẩn hoá** | `scoring.normalize()`: NFC → chữ thường → mọi ký tự `category P` thành khoảng trắng → gộp khoảng trắng. Áp cho **cả nhãn và output**, và chỉ có vậy |
 | **token** | đơn vị sau `.split()` theo khoảng trắng, sau chuẩn hoá. Từ tiếng Anh, keyword và từng âm tiết tiếng Việt có giá trị như nhau |
-| **keyword** | hiện chỉ là **từ viết tắt** (acronym) trong `data/hotwords.yaml`, gồm cả distractor |
+| **keyword** | hiện chỉ là **từ viết tắt** (acronym) trong `datasets/data/hotwords.yaml`, gồm cả distractor |
 | **canonical** | dạng chuẩn tắc của keyword, vd. `ADH`. Sau chuẩn hoá là **đúng một token** (`adh`) |
 
 **Không hậu xử lý output.** Không ghép cụm tên chữ cái, không ánh xạ `nờ → n`, không sửa chính tả.
 Model nói gì chấm nấy. **Giữ dấu thanh**, chỉ bỏ dấu câu: `hóa` ≠ `hoa`.
 
 Nhãn ghi canonical, không ghi phiên âm: người nói đọc `nờ mờ nờ` hay `en em en` đều ghi `nmn`.
-Cách đọc thật được lưu ở `data/acronym_review.csv` làm hồ sơ; không dùng khi chấm.
+Cách đọc thật được lưu ở `datasets/data/acronym_review.csv` làm hồ sơ; không dùng khi chấm.
 
 ## Năm số thô của một mẫu
 
@@ -70,7 +70,7 @@ Nghe nhầm acronym này thành acronym khác (dòng 3) bị tính **hai lần**
 
 Vì so khớp không phân biệt hoa thường, một canonical **không được trùng** với một từ thường xuất hiện
 trong nhãn. `AI` đã bị bỏ khỏi `hotwords.yaml` vì "ai" là từ tiếng Việt có trong nhãn nhóm `vi`: giữ
-lại thì mọi output đúng chữ "ai" thành một lần bịa. `data/validate_dataset.py` chặn trường hợp này.
+lại thì mọi output đúng chữ "ai" thành một lần bịa. Bước kiểm dataset của harness (`harness/dataset.py`) chặn trường hợp này.
 `HA`, `VA` (va chạm) và `WHO` (tiếng Anh) hiện chưa trùng trong nhãn, nhưng output **có thể** in ra
 chúng như từ thường. Khi đó chúng bị tính là FA; soi `per_sample/` trước khi kết luận.
 
@@ -138,11 +138,11 @@ L   = set(spoken_form) ∩ canonical(hotwords.yaml)
 ```
 
 Cùng một hàm cho **mọi model** và **cả hai điều kiện**. Danh sách keyword truyền vào hàm chấm là
-canonical của `--hotwords` (mặc định `data/hotwords.yaml`), giống nhau ở mọi model.
+canonical của `--hotwords` (mặc định `hotwords.yaml` cùng thư mục với manifest), giống nhau ở mọi model.
 
 | File | Vai trò khi chấm |
 |---|---|
-| `data/hotwords.yaml` → `canonical` | định nghĩa tập keyword dùng để dựng `A` và `L` |
+| `datasets/data/hotwords.yaml` → `canonical` | định nghĩa tập keyword dùng để dựng `A` và `L` |
 | `manifest.jsonl` → `spoken_form` | nguồn của `L`: danh sách canonical theo thứ tự xuất hiện, giữ lần lặp |
 
 **Invariant dữ liệu**, kiểm lúc validate manifest chứ không phải lúc chấm: `spoken_form` phải

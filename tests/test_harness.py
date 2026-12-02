@@ -1,4 +1,7 @@
-"""Harness tests on the control adapters (no real model, no GPU), plus the CLI.
+"""Harness tests on the control adapters (no real model, no GPU, no real dataset), plus the CLI.
+
+They run on a small synthetic dataset built at import time (`FIXTURE`), so a fresh clone
+without `datasets/` can run them.
 
     python -m unittest tests.test_harness -v
 """
@@ -6,12 +9,19 @@
 from __future__ import annotations
 
 import csv
+import io
+import json
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 
+import numpy as np
+import soundfile as sf
+import yaml
+
 from adapters.base import BOOST_OFF, BOOST_ON
-from harness import cli, report
+from harness import cli, dataset, report
 from harness.runner import (
     STATUS_OK,
     STATUS_UNAVAILABLE,
@@ -26,8 +36,37 @@ from tests import controls
 
 controls.register()
 
-ROOT = Path(__file__).resolve().parent.parent
-DATA_DIR = ROOT / "data"
+#: synthetic dataset: (data_class, ref, spoken_form); three groups like the real one,
+#: keywords only in `vi-en-acro`, one repeated keyword and one acronym sample without any
+FIXTURE = [
+    ("vi", "hôm nay trời đẹp", []),
+    ("vi", "tôi muốn gặp lễ tân", []),
+    ("vi-en", "cuộc họp online lúc chín giờ", []),
+    ("vi-en", "gửi email cho phòng kế toán", []),
+    ("vi-en-acro", "chỉ số hdl và ldl đều ổn", ["HDL", "LDL"]),
+    ("vi-en-acro", "nadh rồi lại nadh", ["NADH", "NADH"]),
+    ("vi-en-acro", "kết quả xét nghiệm bình thường", []),
+]
+#: `WHO` is a distractor: in the list, never spoken
+HOTWORDS = [{"canonical": c, "distractor": c == "WHO"} for c in ("HDL", "LDL", "NADH", "WHO")]
+
+_TMP = tempfile.TemporaryDirectory()
+DATA_DIR = Path(_TMP.name)
+
+
+def _write_fixture() -> None:
+    tone = (0.1 * np.sin(np.arange(8000) / 5)).astype("float32")
+    lines = []
+    for index, (data_class, ref, spoken) in enumerate(FIXTURE, 1):
+        sample_id = f"{data_class}_{index:03d}"
+        sf.write(DATA_DIR / f"{sample_id}.wav", tone, 16000, subtype="PCM_16")
+        lines.append(json.dumps({"id": sample_id, "data_class": data_class, "audio": f"{sample_id}.wav",
+                                 "ref": ref, "spoken_form": spoken}, ensure_ascii=False))
+    (DATA_DIR / "manifest.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    (DATA_DIR / "hotwords.yaml").write_text(yaml.safe_dump({"entries": HOTWORDS}), encoding="utf-8")
+
+
+_write_fixture()
 RECORDS = load_manifest(DATA_DIR / "manifest.jsonl")
 CANONICALS = load_canonicals(DATA_DIR / "hotwords.yaml")
 
@@ -40,6 +79,11 @@ def spec(adapter: str, hotword_enabled: bool = True, **config) -> ModelSpec:
 def context(**overrides) -> RunContext:
     values = dict(records=RECORDS, data_dir=DATA_DIR, canonicals=CANONICALS, warmup_samples=1, num_threads=1)
     return RunContext(**{**values, **overrides})
+
+
+class FixtureTest(unittest.TestCase):
+    def test_fixture_passes_the_dataset_check(self) -> None:
+        self.assertEqual(dataset.check(DATA_DIR / "manifest.jsonl", DATA_DIR / "hotwords.yaml").errors, [])
 
 
 class ControlTest(unittest.TestCase):
@@ -188,7 +232,8 @@ class ReportTest(unittest.TestCase):
 class CliTest(unittest.TestCase):
     def test_flags(self) -> None:
         args = cli.build_parser().parse_args([])
-        self.assertEqual((args.model, args.hotword_mode, args.warmup), (None, "both", True))
+        self.assertEqual((args.model, args.hotword_mode, args.warmup, args.manifest, args.hotwords),
+                         (None, "both", True, None, None))
         args = cli.build_parser().parse_args(["--warmup", "false", "--hotword_mode", "no", "--model", "a", "b"])
         self.assertEqual((args.model, args.hotword_mode, args.warmup), (["a", "b"], "no", False))
 
@@ -199,6 +244,19 @@ class CliTest(unittest.TestCase):
 
     def test_list(self) -> None:
         self.assertEqual(cli.main(["--list"]), 0)
+
+    def test_manifest_is_required(self) -> None:
+        for argv in ([], ["--model", "oracle"], ["--check_data"]):
+            with self.subTest(argv=argv), self.assertRaises(SystemExit) as caught:
+                cli.main(argv)
+            self.assertEqual(caught.exception.code, 2)
+
+    def test_hotwords_default_to_the_manifest_folder(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()) as out:
+            manifest = Path(tmp) / "manifest.jsonl"
+            manifest.write_text("")
+            self.assertEqual(cli.main(["--check_data", "--manifest", str(manifest)]), 1)
+        self.assertIn(str(Path(tmp) / "hotwords.yaml"), out.getvalue())
 
 
 if __name__ == "__main__":

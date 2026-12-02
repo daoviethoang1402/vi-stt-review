@@ -1,13 +1,18 @@
 """Command-line entry of the survey harness.
 
-    python run.py                              # run every model of the registry
-    python run.py --model a b                  # run only these models
-    python run.py --list                       # list the models
-    python run.py --hotword_mode yes|no|both   # conditions (default: both)
-    python run.py --warmup false               # skip the warm-up samples
-    python run.py --manifest m.jsonl --hotwords h.yaml --output out/
+    python run.py --manifest M                 # run every model of the registry on dataset M
+    python run.py --manifest M --model a b     # run only these models
+    python run.py --list                       # list the models (needs no manifest)
+    python run.py --manifest M --hotword_mode yes|no|both   # conditions (default: both)
+    python run.py --manifest M --warmup false  # skip the warm-up samples
+    python run.py --manifest M --check_data    # only check the dataset, run no model
+    python run.py --manifest M --hotwords h.yaml --output out/
 
-Model parameters are never CLI flags: they all live in `registry.yaml`.
+`--manifest` is required (except with `--list`). `--hotwords` defaults to the
+`hotwords.yaml` next to the manifest: each dataset carries its own keyword list.
+
+The dataset (manifest + hotwords) is checked before any model is loaded (`harness/dataset.py`);
+an error stops the run. Model parameters are never CLI flags: they all live in `registry.yaml`.
 """
 
 from __future__ import annotations
@@ -21,7 +26,7 @@ import tempfile
 from pathlib import Path
 
 from cuda_env import ensure_process_env
-from harness import probe, report
+from harness import dataset, probe, report
 from harness.registry import ROOT, Registry, load
 from harness.runner import (
     HOTWORD_CHOICES,
@@ -36,8 +41,6 @@ from harness.runner import (
 
 DEFAULTS = {
     "registry": ROOT / "registry.yaml",
-    "manifest": ROOT / "data" / "manifest.jsonl",
-    "hotwords": ROOT / "data" / "hotwords.yaml",
     "output": ROOT / "report",
 }
 
@@ -60,6 +63,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--model", nargs="*", metavar="NAME",
                         help="run only these models (at least one name; see --list)")
     parser.add_argument("--list", action="store_true", help="list the models of the registry and exit")
+    parser.add_argument("--check_data", action="store_true",
+                        help="check --manifest and --hotwords (schema, audio, labels) and exit; "
+                             "every run does this check first")
     parser.add_argument("--hotword_mode", choices=sorted(HOTWORD_CHOICES), default="both",
                         help="no: only without hotwords; yes: only with hotwords; "
                              "both: without then with (default)")
@@ -68,12 +74,12 @@ def build_parser() -> argparse.ArgumentParser:
                              "(default: true)")
     parser.add_argument("--registry", type=Path, default=DEFAULTS["registry"],
                         help="model registry (default: registry.yaml)")
-    parser.add_argument("--manifest", type=Path, default=DEFAULTS["manifest"],
-                        help="input dataset manifest; audio paths are relative to its folder "
-                             "(default: data/manifest.jsonl)")
-    parser.add_argument("--hotwords", type=Path, default=DEFAULTS["hotwords"],
+    parser.add_argument("--manifest", type=Path,
+                        help="dataset manifest, required except with --list; audio paths are "
+                             "relative to its folder")
+    parser.add_argument("--hotwords", type=Path,
                         help="keyword list, used both as decoder hotwords and for scoring "
-                             "(default: data/hotwords.yaml)")
+                             "(default: hotwords.yaml next to the manifest)")
     parser.add_argument("--output", type=Path, default=DEFAULTS["output"],
                         help="output report directory (default: report/)")
     parser.add_argument("--threads", type=int, help="override `run.num_threads`")
@@ -154,6 +160,15 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.model is not None and not args.model:
         parser.error("--model needs at least one model name (use --list to see them)")
+    if args.manifest is None and not args.list:
+        parser.error("--manifest is required (e.g. --manifest datasets/data/manifest.jsonl)")
+    if args.manifest is not None and args.hotwords is None:
+        args.hotwords = args.manifest.parent / "hotwords.yaml"
+
+    if args.check_data:
+        checked = dataset.check(args.manifest, args.hotwords)
+        print(checked.render(args.manifest))
+        return 0 if checked.ok else 1
 
     registry = load(args.registry, only=args.model or ([args.single] if args.single else None))
     if args.list:
@@ -166,6 +181,12 @@ def main(argv: list[str] | None = None) -> int:
         result = run_model(registry.by_name(args.single), build_context(registry, args))
         Path(args.out).write_bytes(pickle.dumps(result))
         return 0
+
+    checked = dataset.check(args.manifest, args.hotwords)
+    print(checked.render(args.manifest), flush=True)
+    if not checked.ok:
+        print("Fix the dataset (or pass --manifest/--hotwords) before running models.", file=sys.stderr)
+        return 1
 
     context = build_context(registry, args)
     results = run_isolated(registry, args)

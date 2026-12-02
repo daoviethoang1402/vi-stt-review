@@ -5,9 +5,9 @@
 #   models[]  name   → identity
 #             config → EVERY other parameter. This is the only place to edit.
 #
-#   python run.py --list                 # list the models below
-#   python run.py --model zipformer-30m  # run one model
-#   python run.py                        # run them all
+#   python run.py --list                                # list the models below
+#   python run.py --manifest M --model zipformer-30m    # run one model on dataset M
+#   python run.py --manifest M                          # run them all
 #
 # Paths are relative to the repository root; `python scripts/download_models.py`
 # downloads every model into exactly these paths.
