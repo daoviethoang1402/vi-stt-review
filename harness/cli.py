@@ -3,7 +3,7 @@
     python run.py                              # run every model of the registry
     python run.py --model a b                  # run only these models
     python run.py --list                       # list the models
-    python run.py --hotword yes|no|both        # conditions (default: both)
+    python run.py --hotword_mode yes|no|both   # conditions (default: both)
     python run.py --warmup false               # skip the warm-up samples
     python run.py --manifest m.jsonl --hotwords h.yaml --output out/
 
@@ -60,8 +60,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--model", nargs="*", metavar="NAME",
                         help="run only these models (at least one name; see --list)")
     parser.add_argument("--list", action="store_true", help="list the models of the registry and exit")
-    parser.add_argument("--hotword", choices=sorted(HOTWORD_CHOICES), default="both",
-                        help="no: only without hotwords (WER only); yes: only with hotwords; "
+    parser.add_argument("--hotword_mode", choices=sorted(HOTWORD_CHOICES), default="both",
+                        help="no: only without hotwords; yes: only with hotwords; "
                              "both: without then with (default)")
     parser.add_argument("--warmup", type=_bool, default=True, metavar="true|false",
                         help="run the first `run.warmup_samples` samples once before measuring "
@@ -88,7 +88,7 @@ def build_context(reg: Registry, args) -> RunContext:
         records=load_manifest(args.manifest),
         data_dir=args.manifest.resolve().parent,
         canonicals=load_canonicals(args.hotwords),
-        conditions=HOTWORD_CHOICES[args.hotword],
+        conditions=HOTWORD_CHOICES[args.hotword_mode],
         warmup_samples=reg.warmup_samples if args.warmup else 0,
         num_threads=args.threads or reg.num_threads,
     )
@@ -109,7 +109,7 @@ def _child_command(spec_name: str, out: Path, args) -> list[str]:
         "--single", spec_name, "--out", str(out),
         "--registry", str(args.registry), "--manifest", str(args.manifest),
         "--hotwords", str(args.hotwords), "--output", str(args.output),
-        "--hotword", args.hotword, "--warmup", str(args.warmup).lower(),
+        "--hotword_mode", args.hotword_mode, "--warmup", str(args.warmup).lower(),
     ]
     if args.threads:
         command += ["--threads", str(args.threads)]
@@ -173,7 +173,7 @@ def main(argv: list[str] | None = None) -> int:
         context.num_threads,
         extra={
             "models": [spec.name for spec in registry.specs],
-            "hotword": args.hotword,
+            "hotword_mode": args.hotword_mode,
             "warmup_samples": context.warmup_samples,
             "samples": len(context.records),
             "manifest": str(args.manifest),

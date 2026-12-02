@@ -20,7 +20,7 @@ python data/validate_dataset.py                        # dataset + hotwords.yaml
 python scripts/download_models.py [--model NAME ...]   # fetch models (pinned HF commits) into the paths registry.yaml uses
 python run.py --list
 python run.py --model zipformer-30m --output /tmp/x    # quick real smoke test (~1 min)
-python run.py [--hotword yes|no|both] [--warmup true|false] [--manifest ...] [--hotwords ...] [--output DIR]
+python run.py [--hotword_mode yes|no|both] [--warmup true|false] [--manifest ...] [--hotwords ...] [--output DIR]
 ```
 
 `run.py` and `harness.cli` call `cuda_env.ensure_process_env` to set `LD_LIBRARY_PATH` and re-exec before any CUDA library loads. Skipping it makes sherpa-onnx and CTranslate2 fall back to CPU silently. Model parameters are never CLI flags; they live in each model's `config` in `registry.yaml`.
@@ -31,10 +31,10 @@ Layers, calls only go downward: `run.py` → `harness/` (process, knows no backe
 
 How a run works:
 - `harness/cli.py` validates the registry, then spawns one subprocess per model: `python -m harness.cli --single NAME --out PICKLE` plus the same flags. VmHWM only grows, and VRAM must not be shared between models.
-- The child runs `runner.run_model` in order: `VramSampler.start` → `adapter.load` → warm-up (first `run.warmup_samples`, not recorded) → `off` pass → `on` pass. Resources come from the `on` pass.
+- The child runs `runner.run_model` in order: `VramSampler.start` → `adapter.load` → warm-up (first `run.warmup_samples`, not recorded) → `off` pass → `on` pass. Resources come from the `on` pass (from `off` when `on` is not run).
 - Load failures become `ModelResult.status`: `unavailable` (raised as `ModelUnavailable`), `load_failed` or `run_failed`. The parent continues with the next model and exits 1 only if no model was measured.
 - There are **no gates**: they were removed on purpose.
-- `harness/report.py` writes `summary.md` (4 tables), `accuracy.csv`, `resource.csv`, `per_sample/` and `fingerprint.json`.
+- `harness/report.py` writes `summary.md` (5 tables: accuracy `off` whole/per group, accuracy `on` whole/per group, resources), `accuracy.csv`, `resource.csv`, `per_sample/` and `fingerprint.json`.
 
 Adapter interface (`adapters/base.py`): `load(config)`, `open_session(hotwords, boost_level)`, `session.transcribe(segment) -> str`, `close()`, `weights_mb()`. `adapters/__init__.py` holds `FACTORIES` and `CONTRACTS`. `harness/registry.py` rejects unknown or missing keys, a bad `provider` or `hotword_case`, `hotword_score <= 0`, and a missing prompt.
 
@@ -44,10 +44,10 @@ The control adapters `oracle`, `dummy` and `boostable` live in `tests/controls.p
 
 - **Canonical only.** A keyword counts only when its canonical form appears as a whole token after normalization (NFC, lowercase, punctuation → space). Spelled or phonetic forms are never credited, and `hotwords.yaml` holds only `canonical` + `distractor` (the old `variants` lists and the `hotword_form` knob were removed).
 - **Per-sample sets.** `A` = canonicals of `hotwords.yaml` (distractors included) present in the output. `L` = the record's `spoken_form` (a list of canonical strings in order of appearance, repeats kept; order and repeats do not affect the score).
-- **Micro averages only**: WER = ΣE/ΣN, Recall = Σ|A∩L|/Σ|L|, Precision = Σ|A∩L|/Σ|A|, FA/1k = Σ|A\L|/ΣN×1000, plus the raw TP and FA counts as columns (Σ|L| is a dataset constant stated once under table 2; Σ|A| = TP + FA, so neither is a column).
-- **Not reported:** FIR (it equals 1 − Precision), macro averages, KER, Recall at `off`, ΔRecall, WER quantiles.
+- **Micro averages only**: WER = ΣE/ΣN, Recall = Σ|A∩L|/Σ|L|, Precision = Σ|A∩L|/Σ|A|, FA/1k = Σ|A\L|/ΣN×1000, plus the raw TP and FA counts as columns (Σ|L| is a dataset constant stated once under each whole-dataset table; Σ|A| = TP + FA, so neither is a column).
+- **Not reported:** FIR (it equals 1 − Precision), macro averages, KER, ΔRecall, WER quantiles.
 - **Cell markers:** `—` = undefined, needs a look (e.g. Precision when Σ|A| = 0; the model stays in the table with a note). `n/a` = not applicable (Recall/Precision for groups whose labels hold no keyword).
-- **`off` reports WER only.** `on` reports all four metrics plus resources (precision, p50/p95 per-utterance latency, throughput = Σaudio/Σtime, peak_rss = VmHWM, per-process peak_vram, model_size).
+- **`off` and `on` report the same four metrics with the same columns** (whole dataset + per group each). A model that did not run `on` (`hotword_enabled: false`) keeps its rows in the `on` tables with every cell `n/a`. Resources are measured on `on` (on `off` when `on` is not run; the `Measured on` column says which): precision, p50/p95 per-utterance latency, throughput = Σaudio/Σtime, peak_rss = VmHWM, per-process peak_vram, model_size.
 - **Hotwords fed to decoders are canonical for every model.** `hotword_case` adapts casing to each vocab: zipformer and parakeet upper, chunkformer lower. sherpa-onnx silently ignores hotwords whose casing is absent from its BPE vocab.
 - **Same decoder in `off` and `on`.** The CTC adapters use pyctcdecode beam search in both conditions, so the difference is the hotwords alone.
 - **No canonical may equal an ordinary word in any label.** `AI` was removed for this reason. `validate_dataset.py` enforces it through one rule: `spoken_form` must equal the sequence of keyword tokens in `ref`.
@@ -64,4 +64,4 @@ Required fields first, in this order: `id`, `data_class`, `audio`, `ref`, `spoke
 - `qwen3-asr-0.6b` runs locally (`adapters/qwen3_asr.py`, `Qwen/Qwen3-ASR-0.6B-hf`). `convert_to_fp32: true|false` picks fp32 or native bf16 and `dtype` must match (registry `dtype_flag` rule). bf16 works on sm_75 (T4/MX450) through fallback kernels: accuracy is fine, latency is not representative.
 - Install order matters: `pip install -r requirements.txt`, then the `--no-deps` chunkformer line, then `pip install --no-deps nvidia-cuda-runtime-cu12==12.9.79` (sherpa-onnx's ORT 1.28 needs `cudaLibraryGetKernel`; torch pins 12.4.127, so it cannot live in the file), then uninstall torchvision. `cuda_env.py` finds `nvidia/*/lib` through the `nvidia` package, so it works with conda `site-packages` and Debian/Kaggle `dist-packages`. A cuda model with peak VRAM < 50 MB gets a "likely fell back to CPU" note.
 - On Kaggle, `pip uninstall -y torchvision` after installing requirements: the image's torchvision does not match torch 2.6.0 and breaks every `transformers` import (`operator torchvision::nms does not exist`). The project never uses torchvision.
-- The Qwen API request contract (`file_field`, `context_field`, `response_field`) in `registry.yaml` is a guess pending confirmation.
+- The Qwen API contract was checked against the server's `/openapi.json` (2026-11-30): multipart `file` only (plus a `language` query, default `vi`), response key `transcript`. It has no context/hotword field, so `qwen3-asr-1.7b` has `hotword_enabled: false` and runs `off` only.

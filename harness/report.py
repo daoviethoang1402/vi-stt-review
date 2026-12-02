@@ -1,6 +1,6 @@
 """Write the report artifacts of one run (docs/PIPELINE.md, *Artifact*).
 
-    summary.md      the four tables to read
+    summary.md      the five tables to read (accuracy off/on × whole/per group, resources)
     accuracy.csv    one row per model × condition × group, raw counts + rates
     resource.csv    one row per model
     per_sample/     one JSONL per model: every output, A, L and latency
@@ -8,7 +8,8 @@
 
 Cell conventions:
     —    undefined, needs a look (e.g. Precision when the model printed no keyword)
-    n/a  not applicable (Recall/Precision of a group whose labels hold no keyword)
+    n/a  not applicable (Recall/Precision of a group whose labels hold no keyword, or
+         every cell of a model that did not run that condition)
 """
 
 from __future__ import annotations
@@ -70,15 +71,14 @@ def write_accuracy_csv(results: list[ModelResult], path: Path) -> None:
         for result in results:
             for condition, rows in result.levels.items():
                 for group, agg in by_group(rows).items():
-                    keyword = condition == BOOST_ON  # `off` reports WER only
                     writer.writerow({
                         "model": result.spec.name, "condition": condition, "group": group,
                         "samples": agg.samples, "n": agg.n, "e": agg.e, "a": agg.a,
                         "l": agg.l, "tp": agg.tp, "fa": agg.fa,
                         "wer": _csv_rate(agg.wer),
-                        "recall": _csv_rate(agg.recall) if keyword else "",
-                        "precision": _csv_rate(agg.precision) if keyword else "",
-                        "fa_per_1k": _csv_rate(agg.fa_per_1k) if keyword else "",
+                        "recall": _csv_rate(agg.recall),
+                        "precision": _csv_rate(agg.precision),
+                        "fa_per_1k": _csv_rate(agg.fa_per_1k),
                     })
 
 
@@ -107,11 +107,68 @@ def _keyword_cells(agg) -> tuple[str, str]:
 
 def _labels_line(results: list[ModelResult]) -> str:
     """Σ|L| is a dataset constant: stated once instead of a column repeating it."""
-    rows = results[0].levels[BOOST_ON]
+    rows = next(iter(results[0].levels.values()))
     groups = by_group(rows)
     holding = [f"`{name}`" for name, agg in groups.items() if name != ALL and agg.l]
     where = f", all in {', '.join(holding)}" if holding else ""
     return f"Σ|L| = {groups[ALL].l} labelled keywords{where} (same for every model)."
+
+
+_CONDITION_TITLES = {BOOST_OFF: "hotwords off", BOOST_ON: "hotwords on"}
+_NOT_RUN_CELLS = " | ".join([NOT_APPLICABLE] * 6)
+
+
+def _accuracy_tables(measured: list[ModelResult], condition: str, number: int,
+                     classes: list[str]) -> list[str]:
+    """Whole-dataset table then per-group table of one condition.
+
+    Every measured model gets a row; a model that did not run this condition
+    (e.g. `hotword_enabled: false` for `on`) shows `n/a` in every cell.
+    """
+    title, code = _CONDITION_TITLES[condition], f"`{condition}`"
+    lines = [
+        f"## {number}. Accuracy with {title} ({code}) — whole dataset",
+        "",
+        _labels_line(measured),
+        "",
+        "| Model | WER | Recall | Precision | FA/1k | TP | FA |",
+        "|---|---:|---:|---:|---:|---:|---:|",
+    ]
+    for result in measured:
+        if condition not in result.levels:
+            lines.append(f"| `{result.spec.name}` | {_NOT_RUN_CELLS} |")
+            continue
+        agg = Aggregate.of(result.levels[condition])
+        lines.append(
+            f"| `{result.spec.name}` | {_pct(agg.wer)} | {_pct(agg.recall)} | "
+            f"{_pct(agg.precision)} | {_num(agg.fa_per_1k)} | {agg.tp} | {agg.fa} |"
+        )
+    lines += [
+        "",
+        f"## {number + 1}. Accuracy with {title} ({code}) — per data group",
+        "",
+        "TP of the whole dataset = sum of the groups' TP (only groups with labelled keywords have any); "
+        "same for FA.",
+        "",
+        "| Model | Group | WER | Recall | Precision | FA/1k | TP | FA |",
+        "|---|---|---:|---:|---:|---:|---:|---:|",
+    ]
+    for result in measured:
+        if condition not in result.levels:
+            lines += [f"| `{result.spec.name}` | `{group}` | {_NOT_RUN_CELLS} |" for group in classes]
+            continue
+        aggs = by_group(result.levels[condition])
+        for group in classes:
+            if group not in aggs:
+                continue
+            agg = aggs[group]
+            recall, precision = _keyword_cells(agg)
+            lines.append(
+                f"| `{result.spec.name}` | `{group}` | {_pct(agg.wer)} | {recall} | "
+                f"{precision} | {_num(agg.fa_per_1k)} | {agg.tp} | {agg.fa} |"
+            )
+    lines.append("")
+    return lines
 
 
 def write_summary_md(results: list[ModelResult], fingerprint: dict, path: Path) -> None:
@@ -123,66 +180,20 @@ def write_summary_md(results: list[ModelResult], fingerprint: dict, path: Path) 
         "",
         f"Generated `{fingerprint['timestamp']}` · GPU `{fingerprint.get('gpu') or 'none'}` · "
         f"`{fingerprint['platform']}` · {fingerprint['num_threads']} threads · "
-        f"{fingerprint.get('samples', '?')} samples · hotword `{fingerprint.get('hotword', '?')}`",
+        f"{fingerprint.get('samples', '?')} samples · hotword_mode `{fingerprint.get('hotword_mode', '?')}`",
         "",
     ]
 
-    off = [result for result in measured if BOOST_OFF in result.levels]
-    if off:
-        lines += [
-            "## 1. WER without hotwords (`off`)",
-            "",
-            "| Model | " + " | ".join(f"`{group}`" for group in groups) + " |",
-            "|---|" + "---:|" * len(groups),
-        ]
-        for result in off:
-            aggs = by_group(result.levels[BOOST_OFF])
-            cells = " | ".join(_pct(aggs[group].wer) if group in aggs else UNDEFINED for group in groups)
-            lines.append(f"| `{result.spec.name}` | {cells} |")
-        lines.append("")
-
-    on = [result for result in measured if BOOST_ON in result.levels]
-    if on:
-        lines += [
-            "## 2. Accuracy with hotwords (`on`) — whole dataset",
-            "",
-            _labels_line(on),
-            "",
-            "| Model | WER | Recall | Precision | FA/1k | TP | FA |",
-            "|---|---:|---:|---:|---:|---:|---:|",
-        ]
-        for result in on:
-            agg = Aggregate.of(result.levels[BOOST_ON])
-            lines.append(
-                f"| `{result.spec.name}` | {_pct(agg.wer)} | {_pct(agg.recall)} | "
-                f"{_pct(agg.precision)} | {_num(agg.fa_per_1k)} | {agg.tp} | {agg.fa} |"
-            )
-        lines += [
-            "",
-            "## 3. Appendix — accuracy with hotwords (`on`) per data group",
-            "",
-            "TP of the whole dataset = sum of the groups' TP (only groups with labelled keywords have any); "
-            "same for FA.",
-            "",
-            "| Model | Group | WER | Recall | Precision | FA/1k | TP | FA |",
-            "|---|---|---:|---:|---:|---:|---:|---:|",
-        ]
-        for result in on:
-            aggs = by_group(result.levels[BOOST_ON])
-            for group in classes:
-                if group not in aggs:
-                    continue
-                agg = aggs[group]
-                recall, precision = _keyword_cells(agg)
-                lines.append(
-                    f"| `{result.spec.name}` | `{group}` | {_pct(agg.wer)} | {recall} | "
-                    f"{precision} | {_num(agg.fa_per_1k)} | {agg.tp} | {agg.fa} |"
-                )
-        lines.append("")
+    number = 1
+    for condition in (BOOST_OFF, BOOST_ON):
+        # a condition gets its tables only when at least one model ran it (`--hotword_mode`)
+        if any(condition in result.levels for result in measured):
+            lines += _accuracy_tables(measured, condition, number, classes)
+            number += 2
 
     if measured:
         lines += [
-            "## 4. Resource footprint",
+            f"## {number}. Resource footprint",
             "",
             "| Model | Device | Precision | Model size | peak_rss | peak_vram | p50 latency | "
             "p95 latency | Throughput (×RT) | Measured on |",
@@ -228,11 +239,13 @@ def write_summary_md(results: list[ModelResult], fingerprint: dict, path: Path) 
         "- `TP` = Σ|A∩L| (keywords heard correctly) · `FA` = Σ|A\\L| (keywords printed but not in the label). "
         "`Recall` = TP / Σ|L| · `Precision` = TP / (TP + FA) · `FA/1k` = FA / ΣN × 1000.",
         f"- `{UNDEFINED}` = undefined (e.g. Precision when Σ|A| = 0: the model printed no keyword — "
-        f"inspect per_sample/). `{NOT_APPLICABLE}` = not applicable (the group's labels hold no keyword).",
+        f"inspect per_sample/). `{NOT_APPLICABLE}` = not applicable (the group's labels hold no keyword, "
+        "or the model did not run that condition — see Notes).",
         "- `peak_rss` = peak host RAM of the whole process (VmHWM). `peak_vram` = peak VRAM of the "
         "process (per-process driver figure, or device delta against the pre-load baseline).",
         "- Latency = wall time of one `transcribe()` call; `Throughput` = Σ audio / Σ processing time "
-        "(inverse RTF). Resources are measured on the `on` pass. A remote model's latency includes "
+        "(inverse RTF). Resources are measured on the last pass a model ran (`on`, or `off` for a model "
+        "without hotwords: see `Measured on`). A remote model's latency includes "
         "the network round-trip and it has no local RAM/VRAM figures.",
         "",
     ]
