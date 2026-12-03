@@ -1,196 +1,135 @@
-# Metric — định nghĩa và cách tính
+# Metric
 
-Đi kèm [PIPELINE.md](PIPELINE.md). File này là
-**ground truth** về cách cài đặt yêu cầu đó trong code (`scoring.py`).
+Hai nhóm: **độ chính xác** (model nghe đúng tới đâu) và **tài nguyên** (model tốn bao nhiêu). Không gộp
+thành một điểm: một model tốt ở metric này, tệ ở metric kia là **thông tin**, không phải lỗi. Code:
+[scoring.py](../scoring.py).
 
-| Nhóm | Metric | Đo khi nào |
+| Nhóm | Metric | Đo ở lượt |
 |---|---|---|
-| Độ chính xác | **WER** · **Keyword Recall** · **Keyword Precision** · **FA/1k** | `off` **và** `on`, cùng công thức |
-| Tài nguyên | `precision` · p50/p95 latency · throughput · `peak_rss` · `peak_vram` · `model_size` | lượt `on` (lượt `off` nếu model không chạy `on`) |
+| Độ chính xác | WER · Recall · Precision · FA/1k (kèm số đếm TP, FA) | `off` **và** `on`, cùng công thức |
+| Tài nguyên | precision · latency p50/p95 · throughput · `peak_rss` · `peak_vram` · `model_size` | `on` (`off` nếu model không chạy `on`) |
 
-Bảng `off` đo khả năng nhận keyword **tự thân** của model, không có trợ giúp; đây là bảng so công bằng
-duy nhất cho model không nhận hotword (vd. `qwen3-asr-1.7b` qua API). Bảng `on` đo mức hotword kéo
-Recall lên và cái giá FA phải trả. Hai bảng trả lời hai câu hỏi khác nhau: không so dòng `off` của
-model này với dòng `on` của model khác. Model không chạy `on` vẫn có dòng ở bảng `on`, mọi ô `n/a`.
+- **Lượt `off`**: model chạy **không** có hotword. Đo khả năng tự thân. Đây là bảng so công bằng duy
+  nhất cho model không nhận hotword (vd. `qwen3-asr-1.7b` qua API).
+- **Lượt `on`**: model được nạp danh sách keyword (hotword) để ưu tiên nhận ra chúng. Đo mức hotword
+  kéo Recall lên và cái giá phải trả (bịa thêm).
 
-Không gộp điểm. Một model tốt ở metric này và tệ ở metric kia là **thông tin**, không phải lỗi.
-Không có FIR (bằng đúng `1 − Precision`), không có KER, không có ΔRecall.
+Không so dòng `off` của model này với dòng `on` của model khác: hai bảng trả lời hai câu hỏi khác nhau.
 
-## Quy ước
+## Chuẩn hoá
 
-| Khái niệm | Nghĩa |
+`normalize(s)`: chuẩn Unicode NFC → chữ thường → mọi dấu câu thành dấu cách → gộp dấu cách. Áp dụng
+như nhau cho **nhãn** (`ref`, câu đúng) và **output** (câu model in ra). **Giữ dấu thanh**:
+`hóa` ≠ `hoa`.
+
+**Token** là một từ sau chuẩn hoá (tách theo dấu cách). Âm tiết tiếng Việt, từ tiếng Anh, keyword đều
+tính là một token như nhau.
+
+**Không hậu xử lý output**: không ghép chữ cái rời, không đổi `nờ` thành `n`, không sửa chính tả. Model
+in gì chấm nấy.
+
+## Keyword
+
+**Keyword** là các từ trong `hotwords.yaml`, hiện đều là từ viết tắt (acronym) như `HDL`, `NADH`. Mỗi
+keyword có một **canonical** (dạng chuẩn, vd. `ADH`); sau chuẩn hoá nó là đúng một token (`adh`).
+
+Với mỗi mẫu, hàm chấm dựng hai **tập** keyword:
+
+| Tập | Nghĩa |
 |---|---|
-| **nhãn** (reference) | câu chữ đúng, trường `ref` trong manifest |
-| **output** (hypothesis) | câu chữ model in ra cho cùng audio, trường `text_raw` |
-| **chuẩn hoá** | `scoring.normalize()`: NFC → chữ thường → mọi ký tự `category P` thành khoảng trắng → gộp khoảng trắng. Áp cho **cả nhãn và output**, và chỉ có vậy |
-| **token** | đơn vị sau `.split()` theo khoảng trắng, sau chuẩn hoá. Từ tiếng Anh, keyword và từng âm tiết tiếng Việt có giá trị như nhau |
-| **keyword** | hiện chỉ là **từ viết tắt** (acronym) trong `datasets/data/hotwords.yaml`, gồm cả distractor |
-| **canonical** | dạng chuẩn tắc của keyword, vd. `ADH`. Sau chuẩn hoá là **đúng một token** (`adh`) |
+| `A` | keyword **model in ra**: canonical nào của `hotwords.yaml` (kể cả keyword "mồi") có trong output |
+| `L` | keyword **có trong nhãn**: các canonical trong `spoken_form` của mẫu |
+| `A∩L` | nghe đúng |
+| `A \ L` | **bịa** (false alarm): in ra keyword mà nhãn không có |
 
-**Không hậu xử lý output.** Không ghép cụm tên chữ cái, không ánh xạ `nờ → n`, không sửa chính tả.
-Model nói gì chấm nấy. **Giữ dấu thanh**, chỉ bỏ dấu câu: `hóa` ≠ `hoa`.
+Quy tắc so khớp:
 
-Nhãn ghi canonical, không ghi phiên âm: người nói đọc `nờ mờ nờ` hay `en em en` đều ghi `nmn`.
-Cách đọc thật được lưu ở `datasets/data/acronym_review.csv` làm hồ sơ; không dùng khi chấm.
+- **Chỉ canonical.** Dạng đánh vần hay phiên âm (`a dê hát`, `A D H`) **không bao giờ** được tính.
+- **Không phân biệt hoa thường**: `ADH`, `adh`, `Adh` là một.
+- **Nguyên token**: `adhd` không chứa `adh`.
+- **Tập trên từng mẫu**: một keyword nói hai lần trong cùng câu chỉ tính một lần (lần lặp dư vẫn bị WER
+  phạt).
 
-## Năm số thô của một mẫu
-
-| Số | Nghĩa |
-|---|---|
-| `N` | số token của **nhãn** |
-| `E` | `S + D + I`: khoảng cách Levenshtein mức token giữa nhãn và output |
-| `A` | tập keyword **model nghe được**: canonical (của mọi entry trong `hotwords.yaml`) xuất hiện **nguyên token** trong output |
-| `L` | tập keyword **có trong nhãn**: các canonical trong `spoken_form` của mẫu, giao với `hotwords.yaml` |
-| `A∩L`, `A \ L` | nghe đúng · nghe nhầm (bịa, false alarm) |
-
-`N` và `L` **luôn lấy từ nhãn**, nên `off` và `on` so được dù output dài ngắn khác nhau.
-
-### Quy tắc so khớp keyword
-
-- **Chỉ canonical.** Dạng đánh vần hay phiên âm (`a dê hát`, `A D H`, `ây di aitch`) **không bao giờ
-  được tính** là nghe đúng.
-- **Không phân biệt hoa thường.** Vì cả nhãn và output đều được chuẩn hoá về chữ thường, `ADH`,
-  `adh`, `Adh` là một.
-- **Nguyên token.** `adhd` hay `siadh` không chứa lượt `adh`.
-- **Theo tập trên từng mẫu.** Một keyword xuất hiện hai lần trong cùng câu vẫn chỉ tính một phần tử
-  của `A` (hay `L`). Lần lặp dư vẫn bị WER phạt.
-
-| Nhãn | Output | `A` | `L` | `A∩L` | `A \ L` |
+| Nhãn | Output | `A` | `L` | Đúng | Bịa |
 |---|---|---|---|---:|---:|
 | `… nồng độ adh tăng` | `… nồng độ ADH tăng` | {adh} | {adh} | 1 | 0 |
 | `… nồng độ adh tăng` | `… nồng độ a dê hát tăng` | ∅ | {adh} | 0 | 0 |
 | `… nồng độ adh tăng` | `… nồng độ ADN tăng` | {adn} | {adh} | 0 | 1 |
 | `… xét nghiệm hdl` | `… xét nghiệm HDL và MRI` | {hdl, mri} | {hdl} | 1 | 1 |
-| `… châu âu là lục địa …` | `… châu âu là LH địa …` | {lh} | ∅ | 0 | 1 |
 
-Nghe nhầm acronym này thành acronym khác (dòng 3) bị tính **hai lần**: sót ở Recall và bịa ở FA.
-Đúng như thực tế: model vừa bỏ mất acronym thật, vừa đưa một acronym sai vào câu cho LLM.
+Nghe `ADH` thành `ADN` (dòng 3) bị tính **hai lần**: sót ở Recall và bịa ở FA. Đúng với thực tế: model
+vừa mất keyword thật, vừa đưa một keyword sai vào câu.
 
-### Từ trùng mặt chữ
+**Canonical không được trùng một từ thường trong nhãn.** `AI` đã bị bỏ vì "ai" là từ tiếng Việt: giữ lại
+thì mỗi chữ "ai" đúng trong output thành một lần bịa. Bước kiểm dataset chặn trường hợp này
+([DATASET.md](DATASET.md)).
 
-Vì so khớp không phân biệt hoa thường, một canonical **không được trùng** với một từ thường xuất hiện
-trong nhãn. `AI` đã bị bỏ khỏi `hotwords.yaml` vì "ai" là từ tiếng Việt có trong nhãn nhóm `vi`: giữ
-lại thì mọi output đúng chữ "ai" thành một lần bịa. Bước kiểm dataset của harness (`harness/dataset.py`) chặn trường hợp này.
-`HA`, `VA` (va chạm) và `WHO` (tiếng Anh) hiện chưa trùng trong nhãn, nhưng output **có thể** in ra
-chúng như từ thường. Khi đó chúng bị tính là FA; soi `per_sample/` trước khi kết luận.
+## Bốn metric độ chính xác
 
-## Bốn metric
+Mọi metric là **micro**: cộng tử số của mọi mẫu, cộng mẫu số của mọi mẫu, rồi mới chia (không tính
+từng mẫu rồi lấy trung bình). Câu dài vì vậy có trọng số lớn hơn câu ngắn.
 
-Mọi metric là **micro**: cộng tử của mọi mẫu, cộng mẫu của mọi mẫu, rồi mới chia. Không báo macro.
+| Metric | Trả lời câu hỏi | Công thức | Tốt khi |
+|---|---|---|---|
+| **WER** (Word Error Rate) | sai bao nhiêu phần trăm số từ | Σ(S + D + I) / ΣN | thấp |
+| **Recall** | trong các keyword được nói, model bắt được bao nhiêu | Σ\|A∩L\| / Σ\|L\| | cao |
+| **Precision** | khi model in ra một keyword, tin được bao nhiêu | Σ\|A∩L\| / Σ\|A\| | cao |
+| **FA/1k** | model bịa bao nhiêu keyword trên mỗi 1 000 từ nhãn | Σ\|A \ L\| / ΣN × 1000 | thấp |
 
-| Metric | Công thức | Không xác định khi |
-|---|---|---|
-| **WER** | Σ(S + D + I) / ΣN | không bao giờ (ΣN > 0) |
-| **Recall** | Σ\|A∩L\| / Σ\|L\| | Σ\|L\| = 0 (nhóm không có keyword) |
-| **Precision** | Σ\|A∩L\| / Σ\|A\| | Σ\|A\| = 0 (model không in keyword nào) |
-| **FA/1k** | Σ\|A \ L\| / ΣN × 1000 | không bao giờ |
-
-Kèm theo là hai số đếm tuyệt đối: **TP** = Σ\|A∩L\| (keyword nghe đúng) và **FA** = Σ\|A \ L\|
-(keyword bịa). Từ hai số này kiểm lại được cả hai tỷ lệ: Recall = TP / Σ\|L\|, Precision = TP / (TP + FA).
-Σ\|L\| là hằng số của dataset nên chỉ ghi một lần dưới tiêu đề bảng toàn dataset (bảng 1 và 3), không
-thành cột; Σ\|A\| = TP + FA nên cũng không cần cột riêng. Bảng toàn dataset và bảng theo nhóm của cùng
-điều kiện (1 với 2, 3 với 4) nối với nhau bằng phép cộng: TP toàn bộ = TP của nhóm
-`vi-en-acro` (hai nhóm kia không có nhãn keyword), FA toàn bộ = tổng FA của 3 nhóm. Vì vậy Precision
-toàn bộ có thể thấp hơn Precision của nhóm `vi-en-acro`: FA ở nhóm `vi-en` kéo nó xuống.
-
-- **WER micro** phản ánh đúng tỷ lệ lỗi trên tổng lượng từ; câu dài có trọng số lớn hơn câu ngắn.
-- **Recall micro** cho mẫu số Σ\|L\| > 0 ở cấp toàn dataset (hiện 33 keyword, tất cả ở nhóm
-  `vi-en-acro`), nên không bị undefined như khi tính từng mẫu. Một keyword đổi trạng thái = 3 điểm %.
-- **FA/1k** chia cho số token **nhãn**, một hằng số của dataset, không phụ thuộc output. Nhờ vậy nó
-  so được giữa các model, và không bao giờ undefined. Hệ số 1000 chỉ để đổi đơn vị cho dễ đọc
-  ("số lần bịa trên mỗi 1 000 từ"). Chia cho độ dài output thì ngược lại: model chèn nhiều từ rác lại
-  có FA thấp hơn.
-- **Precision** trả lời câu khác: *khi model in ra một acronym, tin được bao nhiêu*. Mẫu số phụ thuộc
-  output: hai model cùng bịa 5 lần nhưng in đúng 30 và 5 acronym có Precision 86 % và 50 %.
+- `N` = số token của nhãn. `S`, `D`, `I` = số từ bị thay, bị mất, bị chèn thêm. `S + D + I` là số phép
+  sửa ít nhất để biến output thành nhãn (khoảng cách Levenshtein theo token).
+- Kèm hai số đếm: **TP** = Σ\|A∩L\| (keyword nghe đúng) và **FA** = Σ\|A \ L\| (keyword bịa). Từ đó kiểm
+  lại được: Recall = TP / Σ\|L\|, Precision = TP / (TP + FA). Σ\|L\| là hằng số của dataset, ghi một lần
+  dưới bảng toàn dataset.
+- FA/1k chia cho số từ **nhãn** (không đổi giữa các model), nên so được giữa các model. Nếu chia cho độ
+  dài output thì model chèn nhiều từ rác lại có FA thấp hơn.
+- Bộ 90 mẫu có Σ\|L\| = 33, nên một keyword đổi trạng thái ≈ 3 điểm % Recall. Luôn đọc kèm TP, FA.
+- **Không báo cáo**: FIR (bằng đúng 1 − Precision), trung bình macro, KER, ΔRecall.
 
 ### Ô `—` và `n/a`
 
 | Ký hiệu | Nghĩa | Ví dụ |
 |---|---|---|
-| `—` | **không xác định, cần xem lại** | Precision khi Σ\|A\| = 0 trên toàn dataset: model không in nổi một canonical nào |
-| `n/a` | **không áp dụng** | Recall, Precision của nhóm `vi` / `vi-en`: nhãn của nhóm này không có keyword nào |
+| `—` | **không xác định, cần xem lại** | Precision khi model không in nổi keyword nào (Σ\|A\| = 0) |
+| `n/a` | **không áp dụng** | Recall, Precision của nhóm mà nhãn không có keyword; mọi ô của lượt `on` với model không chạy `on` |
 
-Σ\|A\| = 0 trên toàn dataset là trường hợp tệ nhất (Recall khi đó tự động bằng 0 %). Model **vẫn ở
-trong bảng**, kèm một ghi chú. Đọc `text_raw` trong `per_sample/` để phân biệt hai nguyên nhân:
+Khi Σ\|A\| = 0, model vẫn ở trong bảng, kèm ghi chú. Đọc `text_raw` trong `per_sample/` để phân biệt:
+output có dạng đánh vần (`a đê hát`) là **giới hạn của model**; output trống hay lạ là **lỗi adapter**.
 
-- output có dạng đánh vần (`a đê hát`) → **giới hạn của model**, đó là một kết quả khảo sát;
-- output trống, lạ, hay sai hoa thường so với vocab → **lỗi adapter**, sửa rồi chạy lại.
+### Theo nhóm
 
-### Theo nhóm dữ liệu
+Mỗi lượt có hai bảng: toàn dataset và theo `data_class`. Với bộ 90 mẫu:
 
 | Metric | `vi` | `vi-en` | `vi-en-acro` | toàn bộ |
 |---|---|---|---|---|
 | WER | ✅ | ✅ | ✅ | ✅ |
-| Recall | `n/a` | `n/a` | ✅ | ✅ (= nhóm `vi-en-acro`) |
-| Precision | `n/a` | `n/a` | ✅ | ✅ |
+| Recall, Precision | `n/a` | `n/a` | ✅ | ✅ |
 | FA/1k, FA | ✅ | ✅ | ✅ | ✅ |
 
-Ở nhóm `vi` và `vi-en`, FA/1k là con số duy nhất cho biết model có **bịa acronym khi không có
-acronym nào để nghe** hay không.
+Ở nhóm `vi` và `vi-en`, FA/1k là con số duy nhất cho biết model có bịa keyword khi không có keyword nào
+để nghe hay không.
 
-## Cách chấm một mẫu
+## Tài nguyên
 
-```
-hyp = normalize(text_raw)          ref = normalize(record.ref)
-E   = edit_distance(ref.split(), hyp.split())
-A   = { token ∈ hyp.split() | token ∈ canonical(hotwords.yaml) }
-L   = set(spoken_form) ∩ canonical(hotwords.yaml)
-```
-
-Cùng một hàm cho **mọi model** và **cả hai điều kiện**. Danh sách keyword truyền vào hàm chấm là
-canonical của `--hotwords` (mặc định `hotwords.yaml` cùng thư mục với manifest), giống nhau ở mọi model.
-
-| File | Vai trò khi chấm |
-|---|---|
-| `datasets/data/hotwords.yaml` → `canonical` | định nghĩa tập keyword dùng để dựng `A` và `L` |
-| `manifest.jsonl` → `spoken_form` | nguồn của `L`: danh sách canonical theo thứ tự xuất hiện, giữ lần lặp |
-
-**Invariant dữ liệu**, kiểm lúc validate manifest chứ không phải lúc chấm: `spoken_form` phải
-bằng đúng dãy token keyword đọc trong `ref`. Nhờ vậy L luôn khớp với nhãn, và không keyword nào
-trùng một từ thường.
-
-Thứ tự và lần lặp trong `spoken_form` **không ảnh hưởng điểm** (A, L là tập). Chúng được giữ để
-dữ liệu không mất thông tin, nếu sau này cần đếm theo số lần.
-
-### Test chứng minh hàm chấm không hỏng
-
-`tests/test_scoring.py` và `tests/test_harness.py`. Test nào fail ⇒ **hàm chấm hay harness sai**,
-không phải model sai.
-
-| Test | Kỳ vọng |
-|---|---|
-| chuẩn hoá: `HÔM NAY, em đi học!` vs `hôm nay em đi học` | `E = 0` |
-| đánh vần: nhãn `mti`, output `em ti ai` | `E = 3`, `A = ∅` |
-| phiên âm không được tính: output `mờ tê i`, `M T I` | `A = ∅` |
-| nhầm acronym: nhãn `hdl`, output `mri` | sót 1, bịa 1 |
-| adapter `oracle` (trả đúng `ref`) | WER 0, Recall 100 %, Precision 100 %, FA 0 |
-| adapter `dummy` (trả rỗng) | WER 100 %, Σ\|A\| = 0 ⇒ Precision `—` |
-| adapter `boostable` (chỉ in canonical khi được cấp hotword) | Recall `off` 0 %, `on` 100 % |
-
-## Resource footprint
-
-Latency và throughput tính trên **lượt `on`** (điều kiện triển khai thật); khi chạy `--hotword_mode no`,
-hoặc với model `hotword_enabled: false`, thì tính trên lượt `off`, và cột *Measured on* ghi rõ. `peak_rss` và `peak_vram` là đỉnh của **cả
-process**: mỗi model một process riêng, nên con số gồm lúc nạp model, warm-up và cả hai lượt.
+Mỗi model chạy trong một process riêng, nên các số dưới đây là của riêng model đó.
 
 | Cột | Cách đo |
 |---|---|
-| `precision` | dtype lúc chạy, khai ở `config.dtype` trong `registry.yaml` |
-| `model_size` | PyTorch: `Σ numel × element_size` của tham số và buffer. ONNX Runtime, CTranslate2: dung lượng file trọng số |
-| p50 / p95 latency | phân phối thời gian wall của **từng lần** `transcribe()` trên toàn bộ mẫu; nội suy tuyến tính |
-| throughput | Σ thời lượng audio / Σ thời gian xử lý (RTF nghịch đảo, tính micro). `rtf` có trong `resource.csv` |
-| `peak_rss` | `VmHWM` của process: toàn bộ RAM host đã dùng, gồm interpreter, framework, thư viện CUDA |
-| `peak_vram` | đỉnh VRAM của process, poll `nvidia-smi` mỗi 0,1 s từ trước khi nạp model đến hết lượt cuối |
+| `precision` | kiểu số của trọng số lúc chạy (`fp32`, `bf16`), khai ở `config.dtype` trong `registry.yaml` |
+| `model_size` | dung lượng trọng số: file trên đĩa (ONNX, CTranslate2) hoặc tổng tham số trong bộ nhớ (PyTorch) |
+| p50 / p95 latency | thời gian của **một** lần `transcribe()`: 50 % / 95 % số câu xong trong khoảng thời gian này |
+| throughput | Σ độ dài audio / Σ thời gian xử lý. Bằng 10 nghĩa là xử lý nhanh gấp 10 lần thời gian thực. `resource.csv` có thêm `rtf` = nghịch đảo |
+| `peak_rss` | RAM cao nhất của process (`VmHWM` do Linux ghi), gồm cả Python, thư viện, thư viện CUDA |
+| `peak_vram` | VRAM (bộ nhớ GPU) cao nhất của process: đọc `nvidia-smi` mỗi 0,1 s, từ trước khi nạp model đến hết lượt cuối |
 
-`peak_vram` có hai cách đo, ghi ở cột `vram_method` của `resource.csv`:
+- `peak_vram` có hai cách đo, ghi ở cột `vram_method` của `resource.csv`:
+  - `per_process`: driver thấy process, đọc đúng phần của nó;
+  - `device_delta`: trong container (vd. Kaggle) driver thường không thấy process. Khi đó lấy VRAM
+    cao nhất của cả card trừ mức trước khi nạp model. Đúng vì lúc đó không có gì khác chạy trên GPU.
+- `peak_rss` và `peak_vram` là hai vùng nhớ khác nhau trên T4, **không cộng lại**.
+- Model qua API (`provider: remote`) không có `model_size`, `peak_rss`, `peak_vram`; latency của nó gồm
+  cả thời gian truyền mạng.
+- Mọi model, kể cả model streaming, nhận **cả câu** một lần. Latency là chi phí xử lý một câu, không phải
+  độ trễ khi nói tới đâu chữ hiện tới đó.
 
-- `per_process`: `nvidia-smi --query-compute-apps` thấy PID của process. Đo đúng phần của process.
-- `device_delta`: trong container (vd. Kaggle) driver thường không thấy PID. Khi đó lấy đỉnh
-  `memory.used` của card trừ mốc đo **trước khi nạp model**. Đúng khi không có gì khác chạy trên GPU,
-  điều mà cách ly process đảm bảo.
-
-`peak_rss` và `peak_vram` là **hai pool bộ nhớ khác nhau**, không cộng lại. Model qua API
-(`provider: remote`) không có `model_size`, `peak_rss`, `peak_vram`; latency của nó gồm cả mạng.
-
-Latency đo bằng cách nạp **cả câu** một lần cho mọi model, kể cả model streaming. Đây là chi phí xử lý
-một câu, không phải độ trễ cảm nhận khi stream.
+Điều kiện đo (process riêng, warm-up, cùng decoder ở `off` và `on`): [PIPELINE.md](PIPELINE.md).
